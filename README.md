@@ -1,4 +1,11 @@
-# PowerHuntShares (Trimmed Fork)
+# PowerHuntShares (Trimmed Fork) — branch `no-reflection-loader`
+
+> **This branch** additionally removes the in-memory Win32 API reflection loader entirely and replaces
+> `Get-MySMBShare`'s `NetShareEnum` P/Invoke call with the standard ADSI WinNT provider. It is kept separate
+> from `main` because it changes real (previously used) code, not just dead code, and has **not been tested
+> against a live PowerShell/AD environment**. See the "Замена reflection-загрузчика" section in
+> [CHANGES.md](CHANGES.md) for exactly what changed. Validate this branch in a lab before merging to `main`
+> or using it against production.
 
 This is an **unofficial, independently modified fork** of [NetSPI/PowerHuntShares](https://github.com/NetSPI/PowerHuntShares), maintained for internal use. It is **not affiliated with, endorsed by, or maintained by NetSPI**.
 
@@ -13,7 +20,7 @@ Because of this, many antivirus/EDR products flag the file on static-signature a
 **Removed:** 57 confirmed-unreachable functions/blocks (~6,100 lines, ~23% of the file). See [CHANGES.md](CHANGES.md) for the full list, per-function line ranges, and the verification methodology used.
 
 **Not removed / unchanged:**
-- The actual share-enumeration engine, including the in-memory Win32 API reflection loader (`New-InMemoryModule` / `Add-Win32Type` / `psenum` / `struct` / `func`), which is genuinely used by `Get-MySMBShare` to call `NetShareEnum`.
+- **On `main`:** the in-memory Win32 API reflection loader (`New-InMemoryModule` / `Add-Win32Type` / `psenum` / `struct` / `func`), genuinely used by `Get-MySMBShare` to call `NetShareEnum`. **On this branch (`no-reflection-loader`)**, that loader is removed and `Get-MySMBShare` is rewritten to use the ADSI WinNT provider instead — same function signature and output shape, no P/Invoke or Reflection.Emit anywhere in the file.
 - The credential-parsing engine (`Get-Pw*`, ~48 functions). By default, when the scanner finds a file on a share whose name matches a known "secret" pattern (VNC configs, WinSCP/PuTTY configs, GPP `Groups.xml`/`Drives.xml`, `.rdp` files, `web.config`, etc.), it downloads the file and attempts to decrypt/extract credentials from it, writing results to `<Domain>-Shares-Extracted-Secrets.csv`. This is upstream, default behavior — **treat scan output directories as sensitive**, they can contain real plaintext credentials recovered from your environment.
 
 This fork makes **no functional changes** to how shares are scanned, analyzed, or reported — only removes code paths that were never reachable in the first place.

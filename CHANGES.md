@@ -13,12 +13,42 @@
 целостность блочных комментариев (`<# #>`), отсутствие любых оставшихся текстовых ссылок на удалённые имена
 функций где-либо в оставшемся коде.
 
-**Не удалялось:** `New-InMemoryModule`, `Add-Win32Type`, `psenum`, `struct`, `func`, `field` — несмотря на то,
-что это классический reflection-загрузчик Win32 API, характерный для PowerSploit/PowerView, он реально
-используется функцией `Get-MySMBShare` (вызов `NetShareEnum` через P/Invoke) — основным механизмом
-перечисления шар в этом инструменте. Так же не тронут блок автоматического скачивания и расшифровки
-паролей (`Get-Pw*`, ~48 функций) — он активно используется по умолчанию в `Invoke-HuntSMBShares` и является
-рабочей (не мёртвой) функциональностью инструмента.
+В базовой версии (ветка `main`) не удалялся `New-InMemoryModule`/`Add-Win32Type`/`psenum`/`struct`/`func`/`field`,
+так как он реально использовался функцией `Get-MySMBShare` (вызов `NetShareEnum` через P/Invoke). В этой ветке
+(`no-reflection-loader`) он удалён — см. раздел "Замена reflection-загрузчика" ниже. Блок автоматического
+скачивания и расшифровки паролей (`Get-Pw*`, ~48 функций) не тронут ни в одной из веток — он активно
+используется по умолчанию в `Invoke-HuntSMBShares` и является рабочей (не мёртвой) функциональностью инструмента.
+
+## Ветка `no-reflection-loader`: замена reflection-загрузчика Win32 API
+
+В этой ветке дополнительно убран сам reflection-загрузчик — самый заметный для поведенческого AV/EDR-анализа
+кусок кода (ручная сборка нативного типа/ассембли в памяти через `Reflection.Emit`, техника, характерная
+для загрузчиков малвари, PowerSploit и PowerView).
+
+**Удалено (было: строки 14875-15283 в PowerHuntShares.psm1 ветки `main`):**
+- `New-InMemoryModule`, `func`, `Add-Win32Type`, `psenum`, `field`, `struct` — сам загрузчик.
+- Модуль-топ-левел блок (строки 16560-16696 в `main`): построение `$FunctionDefinitions` для netapi32/advapi32/wtsapi32
+  (`NetShareEnum`, `NetWkstaUserEnum`, `NetSessionEnum`, `NetLocalGroupGetMembers`, `DsGetSiteName`,
+  `DsEnumerateDomainTrusts`, `ConvertSidToStringSid`, `OpenSCManagerW`, `CloseServiceHandle`, `WTSOpenServerEx` и
+  другие WTS*-функции) и связанные структуры (`SHARE_INFO_1`, `WKSTA_USER_INFO_1`, `SESSION_INFO_10`,
+  `LOCALGROUP_MEMBERS_INFO_2`, `DS_DOMAIN_TRUSTS`, `WTS_SESSION_INFO_1`, `WTS_CLIENT_ADDRESS`). Из всего этого
+  реально использовались только `NetShareEnum`/`NetApiBufferFree`/`SHARE_INFO_1` — остальное (advapi32/wtsapi32,
+  Kerberos/trust/local-group P/Invoke) относилось к уже удалённым в `main` мёртвым функциям.
+
+**Переписано:** `filter Get-MySMBShare` — перечисление SMB-шар теперь идёт через стандартный ADSI
+WinNT-провайдер (`[ADSI]"WinNT://$Computer/LanmanServer"` → `.PSBase.Invoke("Shares")`), без единого вызова
+P/Invoke или Reflection.Emit. Имя функции, параметры (`-ComputerName`, поддержка pipeline) и форма выходного
+объекта (`ComputerName`, `IpAddress`, `ShareName`, `ShareDesc`, `Sharetype`, `ShareAccess`) полностью сохранены —
+все вызывающие места (в частности, в `Invoke-HuntSMBShares`) не требуют изменений. Как побочный эффект: новая
+версия не полагается на общие `$script:`-переменные (`$Netapi32`, `$SHARE_INFO_1`), которые раньше пробрасывались
+в раноспейсы через `-ImportVariables` — теперь каждый вызов самодостаточен, что безопаснее при многопоточности.
+
+**Не проверено на реальной Windows-машине** — как и остальные правки в этом форке, изменение проверено только
+статически (баланс скобок/here-string/комментариев, отсутствие висячих ссылок на удалённые имена, сверка
+сигнатуры функции и потребителей её вывода). ADSI WinNT-провайдер — стандартная, широко используемая техника
+для чтения шар с удалённых хостов, но её сетевые требования (RPC/DCOM) не идентичны байт-в-байт NetShareEnum,
+поэтому перед боевым использованием обязательно проверьте `Get-MySMBShare -ComputerName <host>` вручную в вашей
+среде.
 
 ## Удалено: 57 функций/блоков, 6171 строка (~23% файла)
 
