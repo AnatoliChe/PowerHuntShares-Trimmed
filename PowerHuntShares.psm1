@@ -240,6 +240,10 @@ function Invoke-HuntSMBShares
         [switch] $NoPing,
 
         [Parameter(Mandatory = $false,
+        HelpMessage = 'Download files matching known secret/credential file patterns and attempt to decrypt/extract credentials from them. Off by default - the scan will still inventory shares and flag interesting files by name, it just will not download and decrypt their contents unless this switch is set.')]
+        [switch] $ExtractSecrets,
+
+        [Parameter(Mandatory = $false,
         HelpMessage = 'API Key used for LLM query.')]
         [string] $ApiKey,
 
@@ -1870,12 +1874,12 @@ function Invoke-HuntSMBShares
 
         # Status user
         $Time =  Get-Date -UFormat "%m/%d/%Y %R"
-        Write-Output " [*][$Time] Grabbing secrets for parsing..."
-        
-        # Filter for secret files
-        $MySecrets = $InterestingFilesAllObjects | where category -eq 'secret' 
 
-        # Create data table to store the parsed passwords 
+        # Filter for secret files (metadata only - just filtering the file listing already
+        # collected during the share/file enumeration phase, no network I/O here)
+        $MySecrets = $InterestingFilesAllObjects | where category -eq 'secret'
+
+        # Create data table to store the parsed passwords
         <#
         $null = $MySecretsTbl = New-Object System.Data.DataTable
         $null = $MySecretsTbl.Columns.Add("ComputerName", [System.Type]::GetType("System.String"))
@@ -1890,36 +1894,49 @@ function Invoke-HuntSMBShares
         $null = $MySecretsTbl.Columns.Add("KeyFile", [System.Type]::GetType("System.String"))
         #>
 
-        # Download the Files
-        $MySecretsTbl = $MySecrets | where ComputerName -notlike "" |
-        Foreach {                        
-            
-            # "ComputerName","ShareName","SharePath","UncPath","FileName","Category"
-            $MySecretsComputer = $_.ComputerName
-            $MySecretsShare    = $_.ShareName
-            $MySecretsFilePath = $_.UncPath
-            $MySecretsFile     = $_.FileName
+        if ($ExtractSecrets) {
 
-            # Download all of them if the are less than 5mb
-            $MySecretsFileLocalPath = Copy-FileWithStructure -ComputerName $MySecretsComputer -ShareName $MySecretsShare -FilePath $MySecretsFilePath -OutputDirectory "$OutputDirectory" -ErrorAction SilentlyContinue
+            Write-Output " [*][$Time] Grabbing secrets for parsing (-ExtractSecrets was set)..."
 
-            # Grab function matches for file
-            $FileNamePatternsAll | where category -like 'secret' | where ParserFunction -notlike "" | 
-            foreach{
-                    
-                    # Check for keyword match
-                    $MySecretKeywordCheck = $_.Keyword
-                    $MySecretKeywordFunction = $_.ParserFunction
-                    if($MySecretsFile -like "$MySecretKeywordCheck"){
+            # Download the Files
+            $MySecretsTbl = $MySecrets | where ComputerName -notlike "" |
+            Foreach {
 
-                       # Call function to prase file
-                       write-verbose "Parsing $MySecretsFile with $MySecretKeywordFunction"
-                       $FunctionToCall = Get-Command $MySecretKeywordFunction
-                        & $FunctionToCall -ComputerName $MySecretsComputer -ShareName $MySecretsShare -FileName $MySecretsFile -UncFilePath $MySecretsFilePath -FilePath $MySecretsFileLocalPath 
-                    }
-            }            
+                # "ComputerName","ShareName","SharePath","UncPath","FileName","Category"
+                $MySecretsComputer = $_.ComputerName
+                $MySecretsShare    = $_.ShareName
+                $MySecretsFilePath = $_.UncPath
+                $MySecretsFile     = $_.FileName
 
-        }        
+                # Download all of them if the are less than 5mb
+                $MySecretsFileLocalPath = Copy-FileWithStructure -ComputerName $MySecretsComputer -ShareName $MySecretsShare -FilePath $MySecretsFilePath -OutputDirectory "$OutputDirectory" -ErrorAction SilentlyContinue
+
+                # Grab function matches for file
+                $FileNamePatternsAll | where category -like 'secret' | where ParserFunction -notlike "" |
+                foreach{
+
+                        # Check for keyword match
+                        $MySecretKeywordCheck = $_.Keyword
+                        $MySecretKeywordFunction = $_.ParserFunction
+                        if($MySecretsFile -like "$MySecretKeywordCheck"){
+
+                           # Call function to prase file
+                           write-verbose "Parsing $MySecretsFile with $MySecretKeywordFunction"
+                           $FunctionToCall = Get-Command $MySecretKeywordFunction
+                            & $FunctionToCall -ComputerName $MySecretsComputer -ShareName $MySecretsShare -FileName $MySecretsFile -UncFilePath $MySecretsFilePath -FilePath $MySecretsFileLocalPath
+                        }
+                }
+
+            }
+
+        } else {
+
+            Write-Output " [*][$Time] Skipping secrets download/decryption (default - pass -ExtractSecrets to enable). $($MySecrets | Measure-Object | Select-Object -ExpandProperty Count) candidate secret files were flagged by name only."
+
+            # Keep downstream summary/report code working the same way whether or not
+            # secrets extraction ran - it just sees zero recovered secrets.
+            $MySecretsTbl = @()
+        }
 
         # Generate counts for dashabord summary and for "Recovered Secrets" Page
         $SecretsRecoveredCount = $MySecretsTbl | Where ComputerName -NotLike "" | Select-Object ComputerName, ShareName, UncFilePath, FileName, Section, ObjectName, TargetURL, TargetServer, TargetPort, Database, Domain, Username, Password, PasswordEnc, KeyFilePath -Unique | measure | select count -ExpandProperty count 

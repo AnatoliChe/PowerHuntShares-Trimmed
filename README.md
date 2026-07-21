@@ -1,11 +1,14 @@
-# PowerHuntShares (Trimmed Fork) — branch `no-reflection-loader`
+# PowerHuntShares (Trimmed Fork) — branch `secrets-opt-in`
 
-> **This branch** additionally removes the in-memory Win32 API reflection loader entirely and replaces
-> `Get-MySMBShare`'s `NetShareEnum` P/Invoke call with the standard ADSI WinNT provider. It is kept separate
-> from `main` because it changes real (previously used) code, not just dead code, and has **not been tested
-> against a live PowerShell/AD environment**. See the "Замена reflection-загрузчика" section in
-> [CHANGES.md](CHANGES.md) for exactly what changed. Validate this branch in a lab before merging to `main`
-> or using it against production.
+> **This branch** (built on top of `no-reflection-loader`) additionally makes automatic secrets
+> download/decryption **opt-in** via a new `-ExtractSecrets` switch (off by default). Without it, the scan
+> still inventories shares, ACLs, and flags interesting files by name - it just no longer downloads and
+> decrypts file contents unless you explicitly ask for that. See CHANGES.md for details. Validated with a
+> real PowerShell 7 parser/import (portable pwsh, no admin rights) - see "Verification" in CHANGES.md for
+> exactly what was and wasn't tested.
+>
+> Also includes everything from `no-reflection-loader`: the in-memory Win32 API reflection loader is removed
+> entirely, and `Get-MySMBShare` uses the standard ADSI WinNT provider instead of a `NetShareEnum` P/Invoke call.
 
 This is an **unofficial, independently modified fork** of [NetSPI/PowerHuntShares](https://github.com/NetSPI/PowerHuntShares), maintained for internal use. It is **not affiliated with, endorsed by, or maintained by NetSPI**.
 
@@ -19,11 +22,11 @@ Because of this, many antivirus/EDR products flag the file on static-signature a
 
 **Removed:** 57 confirmed-unreachable functions/blocks (~6,100 lines, ~23% of the file). See [CHANGES.md](CHANGES.md) for the full list, per-function line ranges, and the verification methodology used.
 
-**Not removed / unchanged:**
-- **On `main`:** the in-memory Win32 API reflection loader (`New-InMemoryModule` / `Add-Win32Type` / `psenum` / `struct` / `func`), genuinely used by `Get-MySMBShare` to call `NetShareEnum`. **On this branch (`no-reflection-loader`)**, that loader is removed and `Get-MySMBShare` is rewritten to use the ADSI WinNT provider instead — same function signature and output shape, no P/Invoke or Reflection.Emit anywhere in the file.
-- The credential-parsing engine (`Get-Pw*`, ~48 functions). By default, when the scanner finds a file on a share whose name matches a known "secret" pattern (VNC configs, WinSCP/PuTTY configs, GPP `Groups.xml`/`Drives.xml`, `.rdp` files, `web.config`, etc.), it downloads the file and attempts to decrypt/extract credentials from it, writing results to `<Domain>-Shares-Extracted-Secrets.csv`. This is upstream, default behavior — **treat scan output directories as sensitive**, they can contain real plaintext credentials recovered from your environment.
+**Additional changes on this branch (`secrets-opt-in`, on top of `no-reflection-loader`):**
+- The in-memory Win32 API reflection loader (`New-InMemoryModule` / `Add-Win32Type` / `psenum` / `struct` / `func`) is removed entirely. `Get-MySMBShare` uses the standard ADSI WinNT provider instead of a `NetShareEnum` P/Invoke call — same function signature and output shape, no P/Invoke or Reflection.Emit anywhere in the file.
+- The credential-parsing engine (`Get-Pw*`, ~48 functions) is now **opt-in** via `-ExtractSecrets` (off by default). Without it, files matching known "secret" patterns (VNC configs, WinSCP/PuTTY configs, GPP `Groups.xml`/`Drives.xml`, `.rdp` files, `web.config`, etc.) are still flagged by name in the report, but are **not downloaded or decrypted**. Pass `-ExtractSecrets` to restore the original upstream behavior, which downloads and attempts to decrypt/extract credentials from them, writing results to `<Domain>-Shares-Extracted-Secrets.csv`. If you use it, **treat scan output directories as sensitive** — that file can contain real plaintext credentials recovered from your environment.
 
-This fork makes **no functional changes** to how shares are scanned, analyzed, or reported — only removes code paths that were never reachable in the first place.
+Beyond these two changes, this fork makes **no functional changes** to how shares are scanned, analyzed, or reported — the rest is only removal of code paths that were never reachable in the first place.
 
 ## License
 
@@ -53,6 +56,9 @@ Invoke-HuntSMBShares -Threads 100 -OutputDirectory C:\temp\test -Credential doma
 # Run against a custom list of target hosts (one per line)
 Invoke-HuntSMBShares -Threads 100 -OutputDirectory C:\temp\test -HostFile C:\temp\hosts.txt
 
+# Run with automatic secrets download/decryption enabled (off by default on this branch)
+Invoke-HuntSMBShares -Threads 100 -OutputDirectory C:\temp\test -ExtractSecrets
+
 # Run from a non-domain-joined system using alternate credentials
 runas /netonly /user:domain\user PowerShell.exe
 Import-Module .\PowerHuntShares.psm1
@@ -63,6 +69,6 @@ All commands should be run as an unprivileged domain user. See upstream README f
 
 ## Before running against production
 
-- Test `Import-Module .\PowerHuntShares.psm1` and a scoped `Invoke-HuntSMBShares` run in a lab/test environment first. This fork's edits were verified structurally (brace/here-string/comment balance, full call-graph reachability, no dangling references) but not executed against a live PowerShell host during preparation.
-- Decide up front whether you want the automatic secrets-parsing behavior described above. It is unchanged from upstream and enabled by default.
-- Coordinate with your AV/EDR team before running — even trimmed, this tool still uses in-memory reflective P/Invoke and downloads/decrypts files, both of which are legitimate behavioral detection triggers.
+- This branch parses and imports cleanly under real PowerShell 7 (`Import-Module` succeeds, `Get-MySMBShare` and the new `-ExtractSecrets` switch are both wired up correctly - verified during preparation using a portable, non-admin `pwsh` install). It has **not** been run against a real Windows/Active Directory environment - `Get-MySMBShare`'s ADSI calls specifically need testing on Windows, since ADSI/`System.DirectoryServices` isn't available on Linux/macOS PowerShell at all. Test `Import-Module .\PowerHuntShares.psm1` and a scoped `Invoke-HuntSMBShares` run in a lab/test environment before production use.
+- Decide up front whether you want secrets download/decryption. It's off by default on this branch — pass `-ExtractSecrets` explicitly if you want the original upstream behavior back.
+- Coordinate with your AV/EDR team before running — this branch removes the two biggest behavioral triggers (the reflective P/Invoke loader and default-on credential harvesting), but it's still a script that enumerates hosts/shares across your network, which some behavioral engines flag regardless of what the code itself contains.
