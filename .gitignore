@@ -1,0 +1,12 @@
+# Scan output directories/files - may contain real share listings, ACLs,
+# and (via the built-in Get-Pw* secrets parser) plaintext credentials
+# recovered from your environment. Never commit these.
+SmbShareHunt-*/
+*-Shares-*.csv
+*Extracted-Secrets*.csv
+*.SmbShareHuntReport.html
+
+# Common local junk
+*.log
+.DS_Store
+Thumbs.db
